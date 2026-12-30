@@ -1,0 +1,28 @@
+name: release
+# Ветка in/<метка> приносит записи в папке new. Кладём их в выпуск с этой меткой и убираем ветку.
+on:
+  push:
+    branches: ['in/**']
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  put:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REF: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          tag="${REF#in/}"; [[ "$tag" =~ ^[a-z0-9-]+$ ]]
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target main --title "Озвучка: $tag" --notes "Записи статей Skaiknow. Суммы файлов в SHA256SUMS.txt."
+          cd new; gh release view "$tag" --json assets --jq '.assets[].name' | sort > /tmp/have
+          ls *.ogg | sort > /tmp/new; comm -23 /tmp/new /tmp/have > /tmp/add
+          if [ -s /tmp/add ]; then xargs -a /tmp/add -n 10 gh release upload "$tag"; fi
+          gh release download "$tag" -p SHA256SUMS.txt -O /tmp/old 2>/dev/null || : > /tmp/old
+          while read -r f; do sha256sum "$f"; done < /tmp/add | cat /tmp/old - | sort -k2 -u > /tmp/SHA256SUMS.txt
+          gh release upload "$tag" /tmp/SHA256SUMS.txt --clobber
+          git push origin --delete "$REF"
